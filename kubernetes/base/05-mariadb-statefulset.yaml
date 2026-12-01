@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: mariadb
-          image: mariadb:11.4
+          image: mariadb:10.11
           ports:
             - name: mysql
               containerPort: 3306
@@ -24,46 +24,36 @@ spec:
             - name: MARIADB_DATABASE
               valueFrom:
                 configMapKeyRef:
-                  name: backend-config
+                  name: db-config
                   key: DB_NAME
             - name: MARIADB_USER
               valueFrom:
                 secretKeyRef:
-                  name: backend-secret
-                  key: DB_USER
+                  name: db-credentials
+                  key: username
             - name: MARIADB_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: backend-secret
-                  key: DB_PASSWORD
-            - name: MARIADB_ROOT_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: backend-secret
-                  key: MARIADB_ROOT_PASSWORD
+                  name: db-credentials
+                  key: password
           volumeMounts:
-            - name: mariadb-data
+            - name: data
               mountPath: /var/lib/mysql
+              subPath: mysql
           resources:
             requests:
               cpu: 200m
               memory: 512Mi
             limits:
-              cpu: 500m
               memory: 1Gi
           readinessProbe:
             exec:
-              command: ["sh", "-c", "mariadb-admin ping -h 127.0.0.1 -u root -p\"$MARIADB_ROOT_PASSWORD\""]
-            initialDelaySeconds: 20
+              command: ["sh", "-c", "mariadb-admin ping -h 127.0.0.1 -uroot -p\"$MARIADB_ROOT_PASSWORD\""]
+            initialDelaySeconds: 30
             periodSeconds: 10
-          livenessProbe:
-            exec:
-              command: ["sh", "-c", "mariadb-admin ping -h 127.0.0.1 -u root -p\"$MARIADB_ROOT_PASSWORD\""]
-            initialDelaySeconds: 45
-            periodSeconds: 20
   volumeClaimTemplates:
     - metadata:
-        name: mariadb-data
+        name: data
       spec:
         accessModes: ["ReadWriteOnce"]
         storageClassName: gp3
