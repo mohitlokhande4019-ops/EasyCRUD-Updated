@@ -3,6 +3,8 @@ kind: Service
 metadata:
   name: mariadb
   namespace: student-app
+  labels: 
+    app: mariadb
 spec:
   clusterIP: None
   selector:
