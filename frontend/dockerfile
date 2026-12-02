@@ -1,9 +1,10 @@
-FROM node:24-alpine
-COPY . /opt/
+FROM node:24-alpine AS build
 WORKDIR /opt
-RUN npm install && npm run build
-RUN apk update && apk add apache2
-RUN rm -rf /var/www/localhost/htdocs/*
-RUN cp -rf dist/* /var/www/localhost/htdocs
+COPY package*.json ./
+RUN npm install
+COPY . .
+RUN npm run build
+
+FROM httpd:2.4-alpine
+COPY --from=build /opt/dist/ /usr/local/apache2/htdocs/
 EXPOSE 80
-ENTRYPOINT ["httpd","-D","FOREGROUND"]
