@@ -22,10 +22,10 @@ pipeline {
                                                   usernameVariable: 'DH_USER',
                                                   passwordVariable: 'DH_PASS')]) {
                     sh '''
-                      echo "$DH_PASS" | docker login -u "$DH_USER" --password-stdin
-                      docker build -t $DH_USER/backend:$IMAGE_TAG -t $DH_USER/backend:latest backend
-                      docker push $DH_USER/backend:$IMAGE_TAG
-                      docker push $DH_USER/backend:latest
+                      echo "$DH_PASS" | docker login -u pargesanika --password-stdin
+                      docker build -t pargesanika/backend:latest -t pargesanika/backend:latest backend
+                      docker push pargesanika/backend:latest
+                      docker push pargesanika/backend:latest
                     '''
                 }
             }
@@ -37,9 +37,9 @@ pipeline {
                                                   usernameVariable: 'DH_USER',
                                                   passwordVariable: 'DH_PASS')]) {
                     sh '''
-                      aws eks update-kubeconfig --name $CLUSTER_NAME --region $AWS_REGION
+                      aws eks update-kubeconfig --name cluster1 --region ap-northeast-1
                       for f in kubernetes/app/*backend*.yaml; do kubectl apply -f "$f"; done
-                      kubectl -n $NAMESPACE set image deployment/backend "*=$DH_USER/backend:$IMAGE_TAG"
+                      kubectl -n $NAMESPACE set image deployment/backend "*=pargesanika/backend:latest"
                       kubectl -n $NAMESPACE rollout status deployment/backend --timeout=300s
                     '''
                 }
