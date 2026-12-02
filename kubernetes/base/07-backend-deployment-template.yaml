@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: gayatrikariappa/backend:latest
+          image: pargesanika/backend:latest
           imagePullPolicy: Always
           ports:
             - containerPort: 8080
