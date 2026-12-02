@@ -165,19 +165,23 @@ pipeline {
         stage('Deploy Backend') {
     steps {
         withCredentials([
-            string(credentialsId: 'aws-cred', variable: 'AWS_ACCESS_KEY_ID')
+            aws(
+                accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                credentialsId: 'aws-access-key-id',
+                secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+            )
         ]) {
             sh '''
                 set -e
 
-                export 'AWS_REGION'=ap-northeast-1
+                export AWS_DEFAULT_REGION=ap-northeast-1
                 export AWS_PAGER=""
 
                 echo "===== UPDATE KUBECONFIG ====="
 
                 aws eks update-kubeconfig \
-                    --region 'AWS_REGION' \
-                    --name 'CLUSTER_NAME'
+                    --region "$AWS_DEFAULT_REGION" \
+                    --name cluster1
 
                 echo "===== APPLY NAMESPACE ====="
                 kubectl apply -f kubernetes/base/00-namespace.yaml
