@@ -1,3 +1,4 @@
+```groovy
 pipeline {
     agent any
 
@@ -18,6 +19,7 @@ pipeline {
         NAMESPACE = 'student-app'
         DH_USER   = 'pargesanika'
         IMAGE_TAG = "${BUILD_NUMBER}"
+        AWS_DEFAULT_REGION = 'ap-northeast-1'
     }
 
     stages {
@@ -27,48 +29,102 @@ pipeline {
                 checkout scm
             }
         }
+
         stage('Check EKS Networking') {
-    steps {
-        sh '''
-            set -e
+            steps {
+                sh '''
+                    set -e
 
-            echo "===== EKS NETWORK CONFIGURATION ====="
+                    echo "===== EKS NETWORK CONFIGURATION ====="
 
-            aws eks describe-cluster \
-              --name "$CLUSTER_NAME" \
-              --region "$AWS_REGION" \
-              --query "cluster.{VpcId:resourcesVpcConfig.vpcId,ClusterSG:resourcesVpcConfig.clusterSecurityGroupId,Subnets:resourcesVpcConfig.subnetIds,PublicAccess:resourcesVpcConfig.endpointPublicAccess,PrivateAccess:resourcesVpcConfig.endpointPrivateAccess}" \
-              --output json
+                    aws eks describe-cluster \
+                      --name "$CLUSTER_NAME" \
+                      --region "$AWS_REGION" \
+                      --query "cluster.{Status:status,VPC:resourcesVpcConfig.vpcId,ClusterSG:resourcesVpcConfig.clusterSecurityGroupId,Subnets:resourcesVpcConfig.subnetIds,PublicAccess:resourcesVpcConfig.endpointPublicAccess,PrivateAccess:resourcesVpcConfig.endpointPrivateAccess}" \
+                      --output json
 
-            echo "===== EKS ENDPOINT ====="
+                    echo "===== EKS ENDPOINT ====="
 
-            aws eks describe-cluster \
-              --name "$CLUSTER_NAME" \
-              --region "$AWS_REGION" \
-              --query "cluster.endpoint" \
-              --output text
-        '''
-    }
-}
+                    ENDPOINT=$(aws eks describe-cluster \
+                      --name "$CLUSTER_NAME" \
+                      --region "$AWS_REGION" \
+                      --query "cluster.endpoint" \
+                      --output text)
+
+                    echo "$ENDPOINT"
+
+                    echo "===== JENKINS EC2 INSTANCE ====="
+
+                    TOKEN=$(curl -sfX PUT \
+                      "http://169.254.169.254/latest/api/token" \
+                      -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
+
+                    META="http://169.254.169.254/latest/meta-data"
+
+                    echo "Instance ID:"
+                    curl -sfH "X-aws-ec2-metadata-token: $TOKEN" \
+                      "$META/instance-id"
+
+                    echo
+                    echo "Availability Zone:"
+                    curl -sfH "X-aws-ec2-metadata-token: $TOKEN" \
+                      "$META/placement/availability-zone"
+
+                    echo
+                    echo "===== JENKINS VPC ====="
+
+                    MAC=$(curl -sfH "X-aws-ec2-metadata-token: $TOKEN" \
+                      "$META/network/interfaces/macs/" | head -n 1)
+
+                    curl -sfH "X-aws-ec2-metadata-token: $TOKEN" \
+                      "$META/network/interfaces/macs/${MAC}vpc-id"
+
+                    echo
+                    echo "===== EKS ENDPOINT DNS ====="
+
+                    HOST=$(echo "$ENDPOINT" | sed 's|https://||')
+
+                    getent ahostsv4 "$HOST"
+
+                    echo "===== TCP 443 CONNECTIVITY ====="
+
+                    if timeout 5 bash -c "echo > /dev/tcp/$HOST/443"; then
+                        echo "TCP 443 CONNECTED"
+                    else
+                        echo "TCP 443 CONNECTION FAILED"
+                    fi
+                '''
+            }
+        }
+
         stage('Set Backend URL in .env') {
             steps {
                 sh '''
                     set -e
 
+                    echo "===== UPDATE KUBECONFIG ====="
+
                     aws eks update-kubeconfig \
                         --name "$CLUSTER_NAME" \
                         --region "$AWS_REGION"
+
+                    echo "===== CHECK BACKEND SERVICE ====="
 
                     BACKEND_HOST=$(kubectl -n "$NAMESPACE" get svc backend-service \
                         -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
 
                     if [ -z "$BACKEND_HOST" ]; then
-                        echo "Backend load balancer is not ready. Run the backend pipeline first."
+                        echo "Backend load balancer is not ready."
+                        echo "Run the backend pipeline first."
                         exit 1
                     fi
 
+                    echo "Backend hostname: $BACKEND_HOST"
+
+                    echo "===== CREATE FRONTEND ENV ====="
+
                     echo "VITE_API_URL=http://$BACKEND_HOST/api" > frontend/.env
-                    echo "Using:"
+
                     cat frontend/.env
                 '''
             }
@@ -85,17 +141,23 @@ pipeline {
                     sh '''
                         set -e
 
+                        echo "===== DOCKER LOGIN ====="
+
                         echo "$DH_PASS" | docker login \
                             -u "$DH_USER" \
                             --password-stdin
 
+                        echo "===== BUILD FRONTEND IMAGE ====="
+
                         docker build \
-                            -t $DH_USER/frontend:$IMAGE_TAG \
-                            -t $DH_USER/frontend:latest \
+                            -t "$DH_USER/frontend:$IMAGE_TAG" \
+                            -t "$DH_USER/frontend:latest" \
                             frontend
 
-                        docker push $DH_USER/frontend:$IMAGE_TAG
-                        docker push $DH_USER/frontend:latest
+                        echo "===== PUSH FRONTEND IMAGE ====="
+
+                        docker push "$DH_USER/frontend:$IMAGE_TAG"
+                        docker push "$DH_USER/frontend:latest"
                     '''
                 }
             }
@@ -106,13 +168,21 @@ pipeline {
                 sh '''
                     set -e
 
+                    echo "===== APPLY FRONTEND YAML ====="
+
                     for f in kubernetes/app/*frontend*.yaml; do
-                        kubectl apply -f "$f"
+                        if [ -f "$f" ]; then
+                            kubectl apply -f "$f"
+                        fi
                     done
+
+                    echo "===== UPDATE FRONTEND IMAGE ====="
 
                     kubectl -n "$NAMESPACE" set image \
                         deployment/frontend \
                         "*=$DH_USER/frontend:$IMAGE_TAG"
+
+                    echo "===== WAIT FOR ROLLOUT ====="
 
                     kubectl -n "$NAMESPACE" rollout status \
                         deployment/frontend \
@@ -124,12 +194,22 @@ pipeline {
         stage('Show Frontend URL') {
             steps {
                 sh '''
+                    set -e
+
                     echo "===== FRONTEND PODS ====="
-                    kubectl -n "$NAMESPACE" get pods -l app=frontend
+
+                    kubectl -n "$NAMESPACE" get pods \
+                        -l app=frontend
+
+                    echo "===== FRONTEND SERVICE ====="
+
+                    kubectl -n "$NAMESPACE" get svc frontend-service
 
                     echo "===== FRONTEND URL ====="
+
                     kubectl -n "$NAMESPACE" get svc frontend-service \
                         -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+
                     echo
                 '''
             }
@@ -142,3 +222,4 @@ pipeline {
         }
     }
 }
+```
