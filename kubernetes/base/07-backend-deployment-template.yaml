@@ -1,3 +1,4 @@
+```yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,6 +7,7 @@ metadata:
   labels:
     app: backend
 spec:
+  replicas: 2
   selector:
     matchLabels:
       app: backend
@@ -19,7 +21,8 @@ spec:
           image: pargesanika/backend:latest
           imagePullPolicy: Always
           ports:
-            - containerPort: 8080
+            - name: http
+              containerPort: 8080
           env:
             - name: SPRING_DATASOURCE_URL
               valueFrom:
@@ -45,3 +48,14 @@ spec:
               memory: 1Gi
           readinessProbe:
             tcpSocket:
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            timeoutSeconds: 5
+```
