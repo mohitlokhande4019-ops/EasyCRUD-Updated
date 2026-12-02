@@ -27,7 +27,29 @@ pipeline {
                 checkout scm
             }
         }
+        stage('Check EKS Networking') {
+    steps {
+        sh '''
+            set -e
 
+            echo "===== EKS NETWORK CONFIGURATION ====="
+
+            aws eks describe-cluster \
+              --name "$CLUSTER_NAME" \
+              --region "$AWS_REGION" \
+              --query "cluster.{VpcId:resourcesVpcConfig.vpcId,ClusterSG:resourcesVpcConfig.clusterSecurityGroupId,Subnets:resourcesVpcConfig.subnetIds,PublicAccess:resourcesVpcConfig.endpointPublicAccess,PrivateAccess:resourcesVpcConfig.endpointPrivateAccess}" \
+              --output json
+
+            echo "===== EKS ENDPOINT ====="
+
+            aws eks describe-cluster \
+              --name "$CLUSTER_NAME" \
+              --region "$AWS_REGION" \
+              --query "cluster.endpoint" \
+              --output text
+        '''
+    }
+}
         stage('Set Backend URL in .env') {
             steps {
                 sh '''
