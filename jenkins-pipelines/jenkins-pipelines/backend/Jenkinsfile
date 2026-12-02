@@ -19,7 +19,9 @@ pipeline {
         NAMESPACE = 'student-app'
         DH_USER   = 'pargesanika'
         IMAGE_TAG = "${BUILD_NUMBER}"
-        AWS_DEFAULT_REGION = 'ap-northeast-1'
+
+        AWS_ACCESS_KEY_ID     = credentials('aws-access-key-id')
+        AWS_SECRET_ACCESS_KEY = credentials('aws-secret-access-key')
     }
 
     stages {
@@ -30,69 +32,92 @@ pipeline {
             }
         }
 
+        stage('Verify AWS and EKS Cluster') {
+            steps {
+                sh '''
+                    set -e
+
+                    export AWS_DEFAULT_REGION="$AWS_REGION"
+                    export AWS_PAGER=""
+
+                    echo "===== AWS IDENTITY ====="
+                    aws sts get-caller-identity
+
+                    echo "===== AVAILABLE EKS CLUSTERS ====="
+                    aws eks list-clusters \
+                        --region "$AWS_REGION" \
+                        --output table
+
+                    echo "===== EKS CLUSTER STATUS ====="
+                    aws eks describe-cluster \
+                        --name "$CLUSTER_NAME" \
+                        --region "$AWS_REGION" \
+                        --query "cluster.status" \
+                        --output text
+                '''
+            }
+        }
+
         stage('Check EKS Networking') {
             steps {
                 sh '''
                     set -e
 
+                    export AWS_DEFAULT_REGION="$AWS_REGION"
+                    export AWS_PAGER=""
+
                     echo "===== EKS NETWORK CONFIGURATION ====="
 
                     aws eks describe-cluster \
-                      --name "$CLUSTER_NAME" \
-                      --region "$AWS_REGION" \
-                      --query "cluster.{Status:status,VPC:resourcesVpcConfig.vpcId,ClusterSG:resourcesVpcConfig.clusterSecurityGroupId,Subnets:resourcesVpcConfig.subnetIds,PublicAccess:resourcesVpcConfig.endpointPublicAccess,PrivateAccess:resourcesVpcConfig.endpointPrivateAccess}" \
-                      --output json
+                        --name "$CLUSTER_NAME" \
+                        --region "$AWS_REGION" \
+                        --query "cluster.{VpcId:resourcesVpcConfig.vpcId,ClusterSG:resourcesVpcConfig.clusterSecurityGroupId,Subnets:resourcesVpcConfig.subnetIds,PublicAccess:resourcesVpcConfig.endpointPublicAccess,PrivateAccess:resourcesVpcConfig.endpointPrivateAccess}" \
+                        --output json
 
                     echo "===== EKS ENDPOINT ====="
 
                     ENDPOINT=$(aws eks describe-cluster \
-                      --name "$CLUSTER_NAME" \
-                      --region "$AWS_REGION" \
-                      --query "cluster.endpoint" \
-                      --output text)
+                        --name "$CLUSTER_NAME" \
+                        --region "$AWS_REGION" \
+                        --query "cluster.endpoint" \
+                        --output text)
 
                     echo "$ENDPOINT"
 
-                    echo "===== JENKINS EC2 INSTANCE ====="
+                    HOST=$(echo "$ENDPOINT" | sed 's#https://##')
 
-                    TOKEN=$(curl -sfX PUT \
-                      "http://169.254.169.254/latest/api/token" \
-                      -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
-
-                    META="http://169.254.169.254/latest/meta-data"
-
-                    echo "Instance ID:"
-                    curl -sfH "X-aws-ec2-metadata-token: $TOKEN" \
-                      "$META/instance-id"
-
-                    echo
-                    echo "Availability Zone:"
-                    curl -sfH "X-aws-ec2-metadata-token: $TOKEN" \
-                      "$META/placement/availability-zone"
-
-                    echo
-                    echo "===== JENKINS VPC ====="
-
-                    MAC=$(curl -sfH "X-aws-ec2-metadata-token: $TOKEN" \
-                      "$META/network/interfaces/macs/" | head -n 1)
-
-                    curl -sfH "X-aws-ec2-metadata-token: $TOKEN" \
-                      "$META/network/interfaces/macs/${MAC}vpc-id"
-
-                    echo
-                    echo "===== EKS ENDPOINT DNS ====="
-
-                    HOST=$(echo "$ENDPOINT" | sed 's|https://||')
-
-                    getent ahostsv4 "$HOST"
+                    echo "===== DNS RESOLUTION ====="
+                    getent ahostsv4 "$HOST" || true
 
                     echo "===== TCP 443 CONNECTIVITY ====="
 
-                    if timeout 5 bash -c "echo > /dev/tcp/$HOST/443"; then
-                        echo "TCP 443 CONNECTED"
+                    if timeout 5 bash -c "cat < /dev/null > /dev/tcp/$HOST/443"; then
+                        echo "EKS API reachable"
                     else
-                        echo "TCP 443 CONNECTION FAILED"
+                        echo "EKS API NOT reachable"
                     fi
+                '''
+            }
+        }
+
+        stage('Configure EKS Access') {
+            steps {
+                sh '''
+                    set -e
+
+                    export AWS_DEFAULT_REGION="$AWS_REGION"
+                    export AWS_PAGER=""
+
+                    echo "===== UPDATE KUBECONFIG ====="
+
+                    aws eks update-kubeconfig \
+                        --name "$CLUSTER_NAME" \
+                        --region "$AWS_REGION"
+
+                    echo "===== CHECK KUBERNETES ACCESS ====="
+
+                    kubectl cluster-info
+                    kubectl get nodes
                 '''
             }
         }
@@ -102,13 +127,7 @@ pipeline {
                 sh '''
                     set -e
 
-                    echo "===== UPDATE KUBECONFIG ====="
-
-                    aws eks update-kubeconfig \
-                        --name "$CLUSTER_NAME" \
-                        --region "$AWS_REGION"
-
-                    echo "===== CHECK BACKEND SERVICE ====="
+                    echo "===== GET BACKEND LOAD BALANCER ====="
 
                     BACKEND_HOST=$(kubectl -n "$NAMESPACE" get svc backend-service \
                         -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
@@ -119,12 +138,11 @@ pipeline {
                         exit 1
                     fi
 
-                    echo "Backend hostname: $BACKEND_HOST"
-
-                    echo "===== CREATE FRONTEND ENV ====="
+                    echo "Backend host: $BACKEND_HOST"
 
                     echo "VITE_API_URL=http://$BACKEND_HOST/api" > frontend/.env
 
+                    echo "===== FRONTEND ENVIRONMENT ====="
                     cat frontend/.env
                 '''
             }
@@ -168,12 +186,15 @@ pipeline {
                 sh '''
                     set -e
 
-                    echo "===== APPLY FRONTEND YAML ====="
+                    echo "===== APPLY FRONTEND YAML FILES ====="
 
                     for f in kubernetes/app/*frontend*.yaml; do
-                        if [ -f "$f" ]; then
-                            kubectl apply -f "$f"
+                        if [ ! -f "$f" ]; then
+                            echo "No frontend YAML files found."
+                            exit 1
                         fi
+
+                        kubectl apply -f "$f"
                     done
 
                     echo "===== UPDATE FRONTEND IMAGE ====="
@@ -207,10 +228,14 @@ pipeline {
 
                     echo "===== FRONTEND URL ====="
 
-                    kubectl -n "$NAMESPACE" get svc frontend-service \
-                        -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+                    FRONTEND_HOST=$(kubectl -n "$NAMESPACE" get svc frontend-service \
+                        -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
 
-                    echo
+                    if [ -z "$FRONTEND_HOST" ]; then
+                        echo "Frontend LoadBalancer is still pending."
+                    else
+                        echo "http://$FRONTEND_HOST"
+                    fi
                 '''
             }
         }
