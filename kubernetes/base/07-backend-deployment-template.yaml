@@ -24,7 +24,7 @@ spec:
             - name: SPRING_DATASOURCE_URL
               valueFrom:
                 configMapKeyRef:
-                  name: db-config
+                  name: db-conf
                   key: DB_URL
             - name: SPRING_DATASOURCE_USERNAME
               valueFrom:
