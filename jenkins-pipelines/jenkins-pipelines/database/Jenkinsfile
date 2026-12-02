@@ -1,0 +1,46 @@
+pipeline {
+    agent any
+
+    parameters {
+        string(name: 'AWS_REGION', defaultValue: 'ap-northeast-1', description: 'Region of your EKS cluster')
+        string(name: 'CLUSTER_NAME', defaultValue: 'eks-cluster', description: 'EKS cluster name')
+    }
+
+    environment {
+        NAMESPACE = 'student-app'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+
+        stage('Connect to Cluster') {
+            steps {
+                sh '''
+                  aws eks update-kubeconfig --name $CLUSTER_NAME --region $AWS_REGION
+                  kubectl get nodes
+                '''
+            }
+        }
+
+        stage('Deploy MariaDB') {
+            steps {
+                sh '''
+                  # files apply in alphabetical order: namespace, configmap, secret, service, statefulset
+                  kubectl apply -f kubernetes/mariadb/
+                  kubectl -n $NAMESPACE rollout status statefulset/mariadb --timeout=600s
+                '''
+            }
+        }
+
+        stage('Verify Database') {
+            steps {
+                sh '''
+                  kubectl -n $NAMESPACE get pods,svc,pvc
+                  kubectl -n $NAMESPACE exec mariadb-0 -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES;"'
+                '''
+            }
+        }
+    }
+}

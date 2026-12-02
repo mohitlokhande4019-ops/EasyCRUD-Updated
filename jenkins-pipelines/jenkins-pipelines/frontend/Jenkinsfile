@@ -1,0 +1,78 @@
+pipeline {
+    agent any
+
+    parameters {
+        string(name: 'AWS_REGION', defaultValue: 'ap-northeast-1', description: 'Region of your EKS cluster')
+        string(name: 'CLUSTER_NAME', defaultValue: 'eks-cluster', description: 'EKS cluster name')
+    }
+
+    environment {
+        NAMESPACE = 'student-app'
+        IMAGE_TAG = "${BUILD_NUMBER}"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+
+        stage('Set Backend URL in .env') {
+            steps {
+                sh '''
+                  aws eks update-kubeconfig --name $CLUSTER_NAME --region $AWS_REGION
+                  BACKEND_HOST=$(kubectl -n $NAMESPACE get svc backend-service \
+                    -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+                  if [ -z "$BACKEND_HOST" ]; then
+                    echo "Backend load balancer not ready. Run backend pipeline first."
+                    exit 1
+                  fi
+                  echo "VITE_API_URL=http://$BACKEND_HOST/api" > frontend/.env
+                  cat frontend/.env
+                '''
+            }
+        }
+
+        stage('Build and Push Image') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
+                                                  usernameVariable: 'DH_USER',
+                                                  passwordVariable: 'DH_PASS')]) {
+                    sh '''
+                      echo "$DH_PASS" | docker login -u "$DH_USER" --password-stdin
+                      docker build -t $DH_USER/frontend:$IMAGE_TAG -t $DH_USER/frontend:latest frontend
+                      docker push $DH_USER/frontend:$IMAGE_TAG
+                      docker push $DH_USER/frontend:latest
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to EKS') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
+                                                  usernameVariable: 'DH_USER',
+                                                  passwordVariable: 'DH_PASS')]) {
+                    sh '''
+                      for f in kubernetes/app/*frontend*.yaml; do kubectl apply -f "$f"; done
+                      kubectl -n $NAMESPACE set image deployment/frontend "*=$DH_USER/frontend:$IMAGE_TAG"
+                      kubectl -n $NAMESPACE rollout status deployment/frontend --timeout=300s
+                    '''
+                }
+            }
+        }
+
+        stage('Show Frontend URL') {
+            steps {
+                sh '''
+                  echo "Frontend URL:"
+                  kubectl -n $NAMESPACE get svc frontend-service \
+                    -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'; echo
+                '''
+            }
+        }
+    }
+
+    post {
+        always { sh 'docker logout || true' }
+    }
+}
