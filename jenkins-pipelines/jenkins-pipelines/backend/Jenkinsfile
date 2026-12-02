@@ -64,7 +64,7 @@ pipeline {
                 withCredentials([
                     [
                         $class: 'AmazonWebServicesCredentialsBinding',
-                        credentialsId: 'aws-access-key-id'
+                        credentialsId: 'aws-cred'
                     ]
                 ]) {
                     sh '''
@@ -95,7 +95,7 @@ pipeline {
                 withCredentials([
                     [
                         $class: 'AmazonWebServicesCredentialsBinding',
-                        credentialsId: 'aws-access-key-id'
+                        credentialsId: 'aws-cred'
                     ]
                 ]) {
                     sh '''
