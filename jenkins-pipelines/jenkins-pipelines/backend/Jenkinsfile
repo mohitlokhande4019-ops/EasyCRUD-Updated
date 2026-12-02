@@ -162,48 +162,43 @@ pipeline {
     }
 }
 
-        // 6. Deploy Backend to EKS
         stage('Deploy Backend') {
-            steps {
-                withCredentials([
-                    [
-                        $class: 'AmazonWebServicesCredentialsBinding',
-                        credentialsId: 'aws-cred'
-                    ]
-                ]) {
-                    sh '''
-                        set -e
+    steps {
+        withCredentials([
+            string(credentialsId: 'aws-cred', variable: 'AWS_ACCESS_KEY_ID')
+        ]) {
+            sh '''
+                set -e
 
-                        export AWS_DEFAULT_REGION="$AWS_REGION"
-                        export AWS_PAGER=""
+                export AWS_DEFAULT_REGION=ap-northeast-1
+                export AWS_PAGER=""
 
-                        echo "===== APPLY BACKEND YAML ====="
+                echo "===== UPDATE KUBECONFIG ====="
 
-                        for f in kubernetes/app/*backend*.yaml; do
-                            if [ ! -f "$f" ]; then
-                                echo "Backend YAML files not found!"
-                                exit 1
-                            fi
+                aws eks update-kubeconfig \
+                    --region "$AWS_DEFAULT_REGION" \
+                    --name YOUR_EKS_CLUSTER_NAME
 
-                            kubectl apply -f "$f"
-                        done
+                echo "===== APPLY NAMESPACE ====="
+                kubectl apply -f kubernetes/base/00-namespace.yaml
 
-                        echo "===== UPDATE BACKEND IMAGE ====="
+                echo "===== APPLY CONFIGMAP ====="
+                kubectl apply -f kubernetes/base/01-configmap.yaml
 
-                        kubectl -n "$NAMESPACE" set image \
-                            deployment/backend \
-                            "*=$DH_USER/$IMAGE_NAME:$IMAGE_TAG"
+                echo "===== APPLY BACKEND SERVICE ====="
+                kubectl apply -f kubernetes/base/06-backend-service.yaml
 
-                        echo "===== ROLLOUT STATUS ====="
+                echo "===== APPLY BACKEND DEPLOYMENT ====="
+                kubectl apply -f kubernetes/base/07-backend-deployment-template.yaml
 
-                        kubectl -n "$NAMESPACE" rollout status \
-                            deployment/backend \
-                            --timeout=300s
-                    '''
-                }
-            }
+                echo "===== APPLY BACKEND HPA ====="
+                kubectl apply -f kubernetes/base/08-backend-hpa.yaml
+
+                echo "===== BACKEND YAML APPLIED SUCCESSFULLY ====="
+            '''
         }
-
+    }
+}
         // 7. Verify Backend
         stage('Verify Backend') {
             steps {
