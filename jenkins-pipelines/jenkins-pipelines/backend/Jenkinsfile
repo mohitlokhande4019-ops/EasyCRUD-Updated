@@ -162,47 +162,51 @@ pipeline {
     }
 }
 
+              
+        // 6. Deploy Backend
         stage('Deploy Backend') {
-    steps {
-        withCredentials([
-            aws(
-                accessKeyVariable: 'AWS_ACCESS_KEY_ID',
-                credentialsId: 'aws-access-key-id',
-                secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
-            )
-        ]) {
-            sh '''
-                set -e
+            steps {
+                withCredentials([
+                    [
+                        $class: 'AmazonWebServicesCredentialsBinding',
+                        credentialsId: 'aws-cred'
+                    ]
+                ]) {
+                    sh '''
+                        set -e
 
-                export AWS_DEFAULT_REGION=ap-northeast-1
-                export AWS_PAGER=""
+                        export AWS_DEFAULT_REGION="$AWS_REGION"
+                        export AWS_PAGER=""
 
-                echo "===== UPDATE KUBECONFIG ====="
+                        echo "===== AWS IDENTITY ====="
+                        aws sts get-caller-identity
 
-                aws eks update-kubeconfig \
-                    --region "$AWS_DEFAULT_REGION" \
-                    --name cluster1
+                        echo "===== UPDATE KUBECONFIG ====="
+                        aws eks update-kubeconfig \
+                            --region "$AWS_REGION" \
+                            --name "$CLUSTER_NAME"
 
-                echo "===== APPLY NAMESPACE ====="
-                kubectl apply -f kubernetes/base/00-namespace.yaml
+                        echo "===== APPLY NAMESPACE ====="
+                        kubectl apply -f kubernetes/base/00-namespace.yaml
 
-                echo "===== APPLY CONFIGMAP ====="
-                kubectl apply -f kubernetes/base/01-configmap.yaml
+                        echo "===== APPLY CONFIGMAP ====="
+                        kubectl apply -f kubernetes/base/01-configmap.yaml
 
-                echo "===== APPLY BACKEND SERVICE ====="
-                kubectl apply -f kubernetes/base/06-backend-service.yaml
+                        echo "===== APPLY BACKEND SERVICE ====="
+                        kubectl apply -f kubernetes/base/06-backend-service.yaml
 
-                echo "===== APPLY BACKEND DEPLOYMENT ====="
-                kubectl apply -f kubernetes/base/07-backend-deployment-template.yaml
+                        echo "===== APPLY BACKEND DEPLOYMENT ====="
+                        kubectl apply -f kubernetes/base/07-backend-deployment-template.yaml
 
-                echo "===== APPLY BACKEND HPA ====="
-                kubectl apply -f kubernetes/base/08-backend-hpa.yaml
+                        echo "===== APPLY BACKEND HPA ====="
+                        kubectl apply -f kubernetes/base/08-backend-hpa.yaml
 
-                echo "===== BACKEND YAML APPLIED SUCCESSFULLY ====="
-            '''
+                        echo "===== BACKEND YAML APPLIED SUCCESSFULLY ====="
+                    '''
+                }
+            }
         }
-    }
-}
+
         // 7. Verify Backend
         stage('Verify Backend') {
             steps {
