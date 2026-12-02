@@ -21,7 +21,7 @@ pipeline {
                 withCredentials([string(credentialsId: 'dockerhub-creds', variable: 'docker')]) {
                     sh '''
                       echo "$DH_PASS" | docker login -u pargesanika --password-stdin
-                      docker build -t pargesanika/backend:latest -t pargesanika/backend:latest backend
+                      docker build -t pargesanika/backend:latest -t pargesanika/backend:v1 backend
                       docker push pargesanika/backend:latest
                       docker push pargesanika/backend:v1
                     '''
