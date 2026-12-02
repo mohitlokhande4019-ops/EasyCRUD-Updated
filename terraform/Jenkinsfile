@@ -1,0 +1,68 @@
+pipeline {
+    agent any
+
+    parameters {
+        choice(name: 'ACTION', choices: ['apply', 'destroy'], description: 'Create or delete the cluster')
+    }
+
+    environment {
+        AWS_DEFAULT_REGION = 'ap-south-1'
+        CLUSTER_NAME       = 'eks-cluster'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                git branch: 'main', url: 'https://github.com/sanikaparge/EasyCRUD-Updated.git'
+            }
+        }
+
+        stage('Terraform Init') {
+            steps {
+                dir('terraform') {
+                    sh 'terraform init -input=false'
+                }
+            }
+        }
+
+        stage('Terraform Validate') {
+            steps {
+                dir('terraform') {
+                    sh 'terraform validate'
+                }
+            }
+        }
+
+        stage('Terraform Plan') {
+            steps {
+                dir('terraform') {
+                    sh "terraform plan -input=false -out=tfplan ${params.ACTION == 'destroy' ? '-destroy' : ''}"
+                }
+            }
+        }
+
+        stage('Approval') {
+            steps {
+                input message: "Run terraform ${params.ACTION}?"
+            }
+        }
+
+        stage('Terraform Apply/Destroy') {
+            steps {
+                dir('terraform') {
+                    sh 'terraform apply -input=false -auto-approve tfplan'
+                }
+            }
+        }
+
+        stage('Verify Cluster') {
+            when { expression { params.ACTION == 'apply' } }
+            steps {
+                sh '''
+                  aws eks update-kubeconfig --name $CLUSTER_NAME --region $AWS_DEFAULT_REGION
+                  kubectl get nodes
+                '''
+            }
+        }
+    }
+}
