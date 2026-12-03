@@ -7,9 +7,6 @@ pipeline {
     NAMESPACE = 'student-app'
 }
 
-    environment {
-        NAMESPACE = 'student-app'
-    }
 
     stages {
 
