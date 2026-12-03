@@ -113,6 +113,20 @@ pipeline {
                         echo "===== CHECK NODES ====="
 
                         kubectl get nodes
+                        
+          stage('Check Namespace') {
+    steps {
+        sh '''
+            echo "===== CREATE NAMESPACE ====="
+
+            kubectl apply -f kubernetes/base/00-namespace.yaml
+
+            echo "===== CHECK NAMESPACE ====="
+
+            kubectl get namespace student-app
+        '''
+    }
+}
 
                         echo "===== CHECK NAMESPACE ====="
 
