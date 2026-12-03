@@ -89,52 +89,46 @@ pipeline {
             }
         }
 
-        // 4. Configure EKS
-        stage('Configure EKS') {
-            steps {
-                withCredentials([
-                    [
-                        $class: 'AmazonWebServicesCredentialsBinding',
-                        credentialsId: 'aws-cred'
-                    ]
-                ]) {
-                    sh '''
-                        set -e
-
-                        export AWS_DEFAULT_REGION="$AWS_REGION"
-                        export AWS_PAGER=""
-
-                        echo "===== UPDATE KUBECONFIG ====="
-
-                        aws eks update-kubeconfig \
-                            --name "$CLUSTER_NAME" \
-                            --region "$AWS_REGION"
-
-                        echo "===== CHECK NODES ====="
-
-                        kubectl get nodes
-                        
-          stage('Check Namespace') {
+        
+// 4. Configure EKS
+stage('Configure EKS') {
     steps {
-        sh '''
-            echo "===== CREATE NAMESPACE ====="
+        withCredentials([
+            [
+                $class: 'AmazonWebServicesCredentialsBinding',
+                credentialsId: 'aws-cred'
+            ]
+        ]) {
+            sh '''
+                set -e
 
-            kubectl apply -f kubernetes/base/00-namespace.yaml
+                export AWS_DEFAULT_REGION="$AWS_REGION"
+                export AWS_PAGER=""
 
-            echo "===== CHECK NAMESPACE ====="
+                echo "===== UPDATE KUBECONFIG ====="
 
-            kubectl get namespace student-app
-        '''
+                aws eks update-kubeconfig \
+                    --name "$CLUSTER_NAME" \
+                    --region "$AWS_REGION"
+
+                echo "===== CHECK NODES ====="
+
+                kubectl get nodes
+
+                echo "===== CREATE NAMESPACE ====="
+
+                kubectl apply -f kubernetes/base/00-namespace.yaml
+
+                echo "===== CHECK NAMESPACE ====="
+
+                kubectl get namespace "$NAMESPACE"
+
+                echo "===== EKS CONFIGURATION SUCCESS ====="
+            '''
+        }
     }
 }
 
-                        echo "===== CHECK NAMESPACE ====="
-
-                        kubectl get namespace "$NAMESPACE"
-                    '''
-                }
-            }
-        }
 
         // 5. Docker Build and Push
        stage('Docker Build and Push') {
