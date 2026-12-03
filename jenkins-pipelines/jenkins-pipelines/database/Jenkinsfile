@@ -1,18 +1,11 @@
 pipeline {
     agent any
 
-    parameters {
-        string(
-            name: 'AWS_REGION',
-            defaultValue: 'ap-northeast-1',
-            description: 'AWS region of EKS cluster'
-        )
-        string(
-            name: 'CLUSTER_NAME',
-            defaultValue: 'cluster1',
-            description: 'EKS cluster name'
-        )
-    }
+    environment {
+    AWS_REGION = 'ap-northeast-1'
+    CLUSTER_NAME = 'cluster1'
+    NAMESPACE = 'student-app'
+}
 
     environment {
         NAMESPACE = 'student-app'
