@@ -2,11 +2,10 @@ pipeline {
     agent any
 
     environment {
-    AWS_REGION = 'ap-northeast-1'
-    CLUSTER_NAME = 'cluster1'
-    NAMESPACE = 'student-app'
-}
-
+        AWS_REGION = 'ap-northeast-1'
+        CLUSTER_NAME = 'cluster1'
+        NAMESPACE = 'student-app'
+    }
 
     stages {
 
@@ -18,82 +17,104 @@ pipeline {
 
         stage('Connect to EKS') {
             steps {
-                sh '''
-                    set -e
+                withCredentials([usernamePassword(
+                    credentialsId: 'aws-cred',
+                    usernameVariable: 'AWS_ACCESS_KEY_ID',
+                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                )]) {
+                    sh '''
+                        set -e
+                        export AWS_DEFAULT_REGION="$AWS_REGION"
 
-                    aws eks update-kubeconfig \
-                      --region "$AWS_REGION" \
-                      --name "$CLUSTER_NAME"
+                        aws sts get-caller-identity
 
-                    kubectl get nodes
-                '''
+                        aws eks update-kubeconfig \
+                          --region "$AWS_REGION" \
+                          --name "$CLUSTER_NAME"
+
+                        kubectl get nodes
+                    '''
+                }
             }
         }
 
         stage('Verify Prerequisites') {
             steps {
-                sh '''
-                    set -e
+                withCredentials([usernamePassword(
+                    credentialsId: 'aws-cred',
+                    usernameVariable: 'AWS_ACCESS_KEY_ID',
+                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                )]) {
+                    sh '''
+                        set -e
 
-                    kubectl get namespace "$NAMESPACE"
-
-                    kubectl get configmap db-conf \
-                      -n "$NAMESPACE"
-
-                    kubectl get secret db-credentials \
-                      -n "$NAMESPACE"
-
-                    kubectl get secret db-root-credentials \
-                      -n "$NAMESPACE"
-                '''
+                        kubectl get namespace "$NAMESPACE"
+                        kubectl get configmap db-conf -n "$NAMESPACE"
+                        kubectl get secret db-credentials -n "$NAMESPACE"
+                        kubectl get secret db-root-credentials -n "$NAMESPACE"
+                    '''
+                }
             }
         }
 
         stage('Deploy Database Resources') {
             steps {
-                sh '''
-                    set -e
+                withCredentials([usernamePassword(
+                    credentialsId: 'aws-cred',
+                    usernameVariable: 'AWS_ACCESS_KEY_ID',
+                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                )]) {
+                    sh '''
+                        set -e
 
-                    BASE="kubernetes/base"
+                        BASE="kubernetes/base"
 
-                    kubectl apply -f "$BASE/00-namespace.yaml"
-
-                    kubectl apply -f "$BASE/01-configmap.yaml"
-
-                    kubectl apply -f "$BASE/03-storageclass.yaml"
-
-                    kubectl apply -f "$BASE/04-mariadb-service.yaml"
-
-                    kubectl apply -f "$BASE/05-mariadb-statefulset.yaml"
-                '''
+                        kubectl apply -f "$BASE/00-namespace.yaml"
+                        kubectl apply -f "$BASE/01-configmap.yaml"
+                        kubectl apply -f "$BASE/03-storageclass.yaml"
+                        kubectl apply -f "$BASE/04-mariadb-service.yaml"
+                        kubectl apply -f "$BASE/05-mariadb-statefulset.yaml"
+                    '''
+                }
             }
         }
 
         stage('Wait for MariaDB') {
             steps {
-                sh '''
-                    set -e
+                withCredentials([usernamePassword(
+                    credentialsId: 'aws-cred',
+                    usernameVariable: 'AWS_ACCESS_KEY_ID',
+                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                )]) {
+                    sh '''
+                        set -e
 
-                    kubectl rollout status \
-                      statefulset/mariadb \
-                      -n "$NAMESPACE" \
-                      --timeout=600s
-                '''
+                        kubectl rollout status statefulset/mariadb \
+                          -n "$NAMESPACE" \
+                          --timeout=600s
+                    '''
+                }
             }
         }
 
         stage('Verify Database') {
             steps {
-                sh '''
-                    set -e
+                withCredentials([usernamePassword(
+                    credentialsId: 'aws-cred',
+                    usernameVariable: 'AWS_ACCESS_KEY_ID',
+                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                )]) {
+                    sh '''
+                        set -e
 
-                    kubectl get pods,svc,pvc -n "$NAMESPACE"
+                        kubectl get pods,svc,pvc -n "$NAMESPACE"
 
-                    kubectl exec mariadb-0 \
-                      -n "$NAMESPACE" \
-                      -- sh -c \
-                      'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES;"'
-                '''
+                        kubectl exec mariadb-0 \
+                          -n "$NAMESPACE" \
+                          -- sh -c \
+                          'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES;"'
+                    '''
+                }
             }
         }
     }
