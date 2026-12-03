@@ -144,6 +144,25 @@ stage('Configure EKS') {
                 set -e
 
                 echo "===== DOCKER LOGIN ====="
+                
+echo "===== CHECK DISK SPACE ====="
+df -h
+
+echo "===== CHECK DOCKER STORAGE ====="
+docker system df
+
+echo "===== CLEAN OLD BUILD CACHE ====="
+docker builder prune -af
+
+echo "===== CLEAN OLD UNUSED IMAGES ====="
+docker image prune -af
+
+echo "===== CLEAN UNUSED DOCKER RESOURCES ====="
+docker system prune -af
+
+echo "===== DISK SPACE AFTER CLEANUP ====="
+df -h
+
 
                 echo "$DH_PASS" | docker login \
                     -u "$DH_USER" \
