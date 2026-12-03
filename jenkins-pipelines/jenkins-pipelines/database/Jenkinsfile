@@ -17,14 +17,12 @@ pipeline {
 
         stage('Connect to EKS') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'aws-cred',
-                    usernameVariable: 'AWS_ACCESS_KEY_ID',
-                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
-                )]) {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-cred'
+                ]]) {
                     sh '''
                         set -e
-                        export AWS_DEFAULT_REGION="$AWS_REGION"
 
                         aws sts get-caller-identity
 
@@ -40,11 +38,10 @@ pipeline {
 
         stage('Verify Prerequisites') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'aws-cred',
-                    usernameVariable: 'AWS_ACCESS_KEY_ID',
-                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
-                )]) {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-cred'
+                ]]) {
                     sh '''
                         set -e
 
@@ -59,11 +56,10 @@ pipeline {
 
         stage('Deploy Database Resources') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'aws-cred',
-                    usernameVariable: 'AWS_ACCESS_KEY_ID',
-                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
-                )]) {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-cred'
+                ]]) {
                     sh '''
                         set -e
 
@@ -81,11 +77,10 @@ pipeline {
 
         stage('Wait for MariaDB') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'aws-cred',
-                    usernameVariable: 'AWS_ACCESS_KEY_ID',
-                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
-                )]) {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-cred'
+                ]]) {
                     sh '''
                         set -e
 
@@ -99,11 +94,10 @@ pipeline {
 
         stage('Verify Database') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'aws-cred',
-                    usernameVariable: 'AWS_ACCESS_KEY_ID',
-                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
-                )]) {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-cred'
+                ]]) {
                     sh '''
                         set -e
 
