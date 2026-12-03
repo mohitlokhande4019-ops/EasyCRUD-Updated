@@ -1,78 +1,288 @@
 pipeline {
+
     agent any
 
+    // ================= PARAMETERS =================
+
     parameters {
-        string(name: 'AWS_REGION', defaultValue: 'ap-northeast-1', description: 'Region of your EKS cluster')
-        string(name: 'CLUSTER_NAME', defaultValue: 'eks-cluster', description: 'EKS cluster name')
+        string(
+            name: 'AWS_REGION',
+            defaultValue: 'ap-northeast-1',
+            description: 'AWS Region'
+        )
+
+        string(
+            name: 'CLUSTER_NAME',
+            defaultValue: 'cluster1',
+            description: 'EKS Cluster Name'
+        )
     }
+
+    // ================= ENVIRONMENT =================
 
     environment {
-        NAMESPACE = 'student-app'
-        IMAGE_TAG = "${BUILD_NUMBER}"
-    }
+    AWS_REGION = 'ap-northeast-1'
+    CLUSTER_NAME = 'cluster1'
+    NAMESPACE = 'student-app'
+    IMAGE_TAG = "${BUILD_NUMBER}"
+}
+
+    // ================= STAGES =================
 
     stages {
-        stage('Checkout') {
-            steps { checkout scm }
-        }
 
-        stage('Set Backend URL in .env') {
+        // 1. Git Checkout
+        stage('Git Checkout') {
             steps {
-                sh '''
-                  aws eks update-kubeconfig --name $CLUSTER_NAME --region $AWS_REGION
-                  BACKEND_HOST=$(kubectl -n $NAMESPACE get svc backend-service \
-                    -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
-                  if [ -z "$BACKEND_HOST" ]; then
-                    echo "Backend load balancer not ready. Run backend pipeline first."
-                    exit 1
-                  fi
-                  echo "VITE_API_URL=http://$BACKEND_HOST/api" > frontend/.env
-                  cat frontend/.env
-                '''
+                checkout scm
+
+                echo 'Git checkout successful'
             }
         }
 
-        stage('Build and Push Image') {
+        // 2. AWS Authentication
+        stage('AWS Authentication') {
+    steps {
+        withCredentials([
+            [
+                $class: 'AmazonWebServicesCredentialsBinding',
+                credentialsId: 'aws-access-key-id'
+            ]
+        ]) {
+            sh '''
+                set -e
+
+                export AWS_DEFAULT_REGION="$AWS_REGION"
+                export AWS_PAGER=""
+
+                echo "===== CHECK AWS REGION ====="
+                echo "$AWS_DEFAULT_REGION"
+
+                echo "===== AWS IDENTITY ====="
+                aws sts get-caller-identity
+
+                echo "===== UPDATE KUBECONFIG ====="
+                aws eks update-kubeconfig \
+                    --name "$CLUSTER_NAME" \
+                    --region "$AWS_REGION"
+
+                echo "===== CHECK EKS NODES ====="
+                kubectl get nodes
+            '''
+        }
+    }
+}
+
+        // 3. Get Backend URL
+        stage('Get Backend URL') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
-                                                  usernameVariable: 'DH_USER',
-                                                  passwordVariable: 'DH_PASS')]) {
+                withCredentials([
+                    [
+                        $class: 'AmazonWebServicesCredentialsBinding',
+                        credentialsId: 'aws-access-key-id'
+                    ]
+                ]) {
                     sh '''
-                      echo "$DH_PASS" | docker login -u "$DH_USER" --password-stdin
-                      docker build -t $DH_USER/frontend:$IMAGE_TAG -t $DH_USER/frontend:latest frontend
-                      docker push $DH_USER/frontend:$IMAGE_TAG
-                      docker push $DH_USER/frontend:latest
+                        set -e
+
+                        export AWS_DEFAULT_REGION="$AWS_REGION"
+                        export AWS_PAGER=""
+
+                        echo "===== GET BACKEND SERVICE ====="
+
+                        BACKEND_HOST=$(kubectl get svc backend-service \
+                            -n "$NAMESPACE" \
+                            -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+
+                        if [ -z "$BACKEND_HOST" ]; then
+                            BACKEND_HOST=$(kubectl get svc backend-service \
+                                -n "$NAMESPACE" \
+                                -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+                        fi
+
+                        if [ -z "$BACKEND_HOST" ]; then
+                            echo "ERROR: Backend LoadBalancer is not ready"
+                            exit 1
+                        fi
+
+                        echo "Backend Host: $BACKEND_HOST"
+
+                        echo "===== CREATE FRONTEND ENV ====="
+
+                        echo "VITE_API_URL=http://$BACKEND_HOST/api" > frontend/.env
+
+                        echo "Frontend environment configured"
                     '''
                 }
             }
         }
 
-        stage('Deploy to EKS') {
+        // 4. Docker Build and Push
+        stage('Docker Build and Push') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
-                                                  usernameVariable: 'DH_USER',
-                                                  passwordVariable: 'DH_PASS')]) {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-creds',
+                        usernameVariable: 'DH_USER',
+                        passwordVariable: 'DH_PASS'
+                    )
+                ]) {
                     sh '''
-                      for f in kubernetes/app/*frontend*.yaml; do kubectl apply -f "$f"; done
-                      kubectl -n $NAMESPACE set image deployment/frontend "*=$DH_USER/frontend:$IMAGE_TAG"
-                      kubectl -n $NAMESPACE rollout status deployment/frontend --timeout=300s
+                        set -e
+
+                        echo "===== DOCKER LOGIN ====="
+
+                        echo "$DH_PASS" | docker login \
+                            -u "$DH_USER" \
+                            --password-stdin
+
+                        echo "===== BUILD FRONTEND IMAGE ====="
+
+                        docker build \
+                            -t "$DH_USER/frontend:$IMAGE_TAG" \
+                            -t "$DH_USER/frontend:latest" \
+                            frontend
+
+                        echo "===== PUSH FRONTEND IMAGE ====="
+
+                        docker push "$DH_USER/frontend:$IMAGE_TAG"
+
+                        docker push "$DH_USER/frontend:latest"
+
+                        echo "===== DOCKER PUSH SUCCESS ====="
+
+                        docker logout
                     '''
                 }
             }
         }
 
-        stage('Show Frontend URL') {
+        // 5. Deploy Frontend to EKS
+        stage('Deploy Frontend') {
             steps {
-                sh '''
-                  echo "Frontend URL:"
-                  kubectl -n $NAMESPACE get svc frontend-service \
-                    -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'; echo
-                '''
+                withCredentials([
+                    [
+                        $class: 'AmazonWebServicesCredentialsBinding',
+                        credentialsId: 'aws-access-key-id'
+                    ],
+                    usernamePassword(
+                        credentialsId: 'dockerhub-creds',
+                        usernameVariable: 'DH_USER',
+                        passwordVariable: 'DH_PASS'
+                    )
+                ]) {
+                    sh '''
+                        set -e
+
+                        export AWS_DEFAULT_REGION="$AWS_REGION"
+                        export AWS_PAGER=""
+
+                        echo "===== UPDATE KUBECONFIG ====="
+
+                        aws eks update-kubeconfig \
+                            --name "$CLUSTER_NAME" \
+                            --region "$AWS_REGION"
+
+                        echo "===== CHECK FRONTEND YAML FILES ====="
+
+                        test -f kubernetes/base/09-frontend-deployment-template.yaml
+                        test -f kubernetes/base/10-frontend-service.yaml
+
+                        echo "===== VALIDATE FRONTEND DEPLOYMENT ====="
+
+                        kubectl apply --dry-run=client \
+                            -f kubernetes/base/09-frontend-deployment-template.yaml
+
+                        echo "===== APPLY FRONTEND SERVICE ====="
+
+                        kubectl apply \
+                            -f kubernetes/base/10-frontend-service.yaml
+
+                        echo "===== APPLY FRONTEND DEPLOYMENT ====="
+
+                        kubectl apply \
+                            -f kubernetes/base/09-frontend-deployment-template.yaml
+
+                        echo "===== UPDATE FRONTEND IMAGE ====="
+
+                        kubectl set image deployment/frontend \
+                            frontend="$DH_USER/frontend:$IMAGE_TAG" \
+                            -n "$NAMESPACE"
+
+                        echo "===== WAIT FOR ROLLOUT ====="
+
+                        kubectl rollout status deployment/frontend \
+                            -n "$NAMESPACE" \
+                            --timeout=300s
+
+                        echo "===== FRONTEND DEPLOYMENT SUCCESS ====="
+                    '''
+                }
+            }
+        }
+
+        // 6. Verify Frontend
+        stage('Verify Frontend') {
+            steps {
+                withCredentials([
+                    [
+                        $class: 'AmazonWebServicesCredentialsBinding',
+                        credentialsId: 'aws-access-key-id'
+                    ]
+                ]) {
+                    sh '''
+                        set -e
+
+                        export AWS_DEFAULT_REGION="$AWS_REGION"
+                        export AWS_PAGER=""
+
+                        echo "===== FRONTEND PODS ====="
+
+                        kubectl get pods \
+                            -n "$NAMESPACE" \
+                            -l app=frontend
+
+                        echo "===== FRONTEND DEPLOYMENT ====="
+
+                        kubectl get deployment frontend \
+                            -n "$NAMESPACE"
+
+                        echo "===== FRONTEND SERVICE ====="
+
+                        kubectl get svc frontend-service \
+                            -n "$NAMESPACE"
+
+                        echo "===== FRONTEND LOAD BALANCER URL ====="
+
+                        kubectl get svc frontend-service \
+                            -n "$NAMESPACE" \
+                            -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+
+                        echo ""
+
+                        echo "===== FRONTEND VERIFICATION COMPLETE ====="
+                    '''
+                }
             }
         }
     }
 
+    // ================= POST ACTIONS =================
+
     post {
-        always { sh 'docker logout || true' }
+
+        always {
+            sh 'docker logout || true'
+
+            echo 'Frontend pipeline execution completed.'
+        }
+
+        success {
+            echo 'Frontend deployment successful!'
+        }
+
+        failure {
+            echo 'Frontend deployment failed!'
+        }
     }
 }
