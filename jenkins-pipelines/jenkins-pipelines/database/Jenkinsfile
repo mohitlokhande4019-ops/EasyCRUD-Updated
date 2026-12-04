@@ -47,49 +47,41 @@ pipeline {
         }
 
         // 3. Apply Namespace and Database Configuration
-       
-stage('Apply Database Configuration') {
-    steps {
-        withCredentials([[
-            $class: 'AmazonWebServicesCredentialsBinding',
-            credentialsId: 'aws-cred'
-        ]]) {
-            sh '''
-                set -e
+        stage('Apply Database Configuration') {
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-cred'
+                ]]) {
+                    sh '''
+                        set -e
 
-                export AWS_DEFAULT_REGION="$AWS_REGION"
-                export AWS_PAGER=""
+                        export AWS_DEFAULT_REGION="$AWS_REGION"
+                        export AWS_PAGER=""
 
-                echo "===== UPDATE KUBECONFIG ====="
+                        aws eks update-kubeconfig \
+                            --region "$AWS_REGION" \
+                            --name "$CLUSTER_NAME"
 
-                aws eks update-kubeconfig \
-                    --region "$AWS_REGION" \
-                    --name "$CLUSTER_NAME"
+                        echo "===== CHECK AWS IDENTITY ====="
+                        aws sts get-caller-identity
 
-                echo "===== CHECK AWS IDENTITY ====="
-                aws sts get-caller-identity
+                        echo "===== APPLY NAMESPACE ====="
+                        kubectl apply -f "$BASE/00-namespace.yaml"
 
-                echo "===== CHECK EKS ACCESS ====="
-                kubectl get nodes
+                        echo "===== APPLY DATABASE CONFIGMAP ====="
+                        kubectl apply -f "$BASE/01-configmap.yaml"
 
-                echo "===== APPLY NAMESPACE ====="
-                kubectl apply -f "$BASE/00-namespace.yaml"
+                        echo "===== CHECK DATABASE SECRETS ====="
+                        kubectl get secret db-credentials -n "$NAMESPACE"
+                        kubectl get secret db-root-credentials -n "$NAMESPACE"
 
-                echo "===== APPLY DATABASE CONFIGMAP ====="
-                kubectl apply -f "$BASE/01-configmap.yaml"
-
-                echo "===== CHECK DATABASE SECRETS ====="
-                kubectl get secret db-credentials -n "$NAMESPACE"
-
-                kubectl get secret db-root-credentials -n "$NAMESPACE"
-
-                echo "===== DATABASE CONFIGURATION SUCCESS ====="
-            '''
+                        echo "===== DATABASE CONFIGURATION SUCCESS ====="
+                    '''
+                }
+            }
         }
-    }
-}
 
-       
         // 4. Deploy Storage and MariaDB Service
         stage('Deploy Database Infrastructure') {
             steps {
@@ -215,3 +207,20 @@ stage('Apply Database Configuration') {
                 }
             }
         }
+    }
+
+    post {
+        always {
+            echo 'Database pipeline execution completed.'
+        }
+
+        success {
+            echo 'MariaDB deployment and verification successful!'
+        }
+
+        failure {
+            echo 'Database pipeline failed. Check the failed stage logs.'
+        }
+    }
+}
+
