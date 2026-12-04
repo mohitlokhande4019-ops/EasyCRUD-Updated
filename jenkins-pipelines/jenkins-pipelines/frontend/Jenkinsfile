@@ -21,7 +21,7 @@ pipeline {
     // ================= ENVIRONMENT =================
 
     environment {
-    AWS_REGION = 'ap-northeast-1'
+    AWS_REGION = 'ap-south-1'
     CLUSTER_NAME = 'cluster1'
     NAMESPACE = 'student-app'
     IMAGE_TAG = "${BUILD_NUMBER}"
