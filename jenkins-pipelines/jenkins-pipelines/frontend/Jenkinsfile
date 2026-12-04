@@ -74,48 +74,19 @@ pipeline {
 }
 
         // 3. Get Backend URL
-        stage('Get Backend URL') {
-            steps {
-                withCredentials([
-                    [
-                        $class: 'AmazonWebServicesCredentialsBinding',
-                        credentialsId: 'aws-cred'
-                    ]
-                ]) {
-                    sh '''
-                        set -e
+        stage('Configure Frontend Environment') {
+    steps {
+        sh '''
+            set -e
 
-                        export AWS_DEFAULT_REGION="$AWS_REGION"
-                        export AWS_PAGER=""
+            echo "===== CONFIGURE FRONTEND API URL ====="
 
-                        echo "===== GET BACKEND SERVICE ====="
+            printf 'VITE_API_URL=/api\\n' > frontend/.env
 
-                        BACKEND_HOST=$(kubectl get svc backend-service \
-                            -n "$NAMESPACE" \
-                            -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
-
-                        if [ -z "$BACKEND_HOST" ]; then
-                            BACKEND_HOST=$(kubectl get svc backend-service \
-                                -n "$NAMESPACE" \
-                                -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
-                        fi
-
-                        if [ -z "$BACKEND_HOST" ]; then
-                            echo "ERROR: Backend LoadBalancer is not ready"
-                            exit 1
-                        fi
-
-                        echo "Backend Host: $BACKEND_HOST"
-
-                        echo "===== CREATE FRONTEND ENV ====="
-
-                        echo "VITE_API_URL=http://$BACKEND_HOST/api" > frontend/.env
-
-                        echo "Frontend environment configured"
-                    '''
-                }
-            }
-        }
+            cat frontend/.env
+        '''
+    }
+}
 
         // 4. Docker Build and Push
         stage('Docker Build and Push') {
@@ -247,11 +218,7 @@ pipeline {
                         kubectl get deployment frontend \
                             -n "$NAMESPACE"
 
-                        echo "===== FRONTEND SERVICE ====="
-
-                        kubectl get svc frontend-service \
-                            -n "$NAMESPACE"
-
+                        
                         echo "===== FRONTEND LOAD BALANCER URL ====="
 
                         kubectl get svc frontend-service \
