@@ -47,28 +47,47 @@ pipeline {
         }
 
         // 3. Apply Namespace and Database Configuration
-        stage('Apply Database Configuration') {
-            steps {
-                sh '''
-                    set -e
+       
+stage('Apply Database Configuration') {
+    steps {
+        withCredentials([[
+            $class: 'AmazonWebServicesCredentialsBinding',
+            credentialsId: 'aws-cred'
+        ]]) {
+            sh '''
+                set -e
 
-                    echo "===== APPLY NAMESPACE ====="
-                    kubectl apply -f "$BASE/00-namespace.yaml"
+                export AWS_DEFAULT_REGION="$AWS_REGION"
+                export AWS_PAGER=""
 
-                    echo "===== APPLY DATABASE CONFIGMAP ====="
-                    kubectl apply -f "$BASE/01-configmap.yaml"
+                echo "===== UPDATE KUBECONFIG ====="
 
-                    echo "===== CHECK DATABASE SECRETS ====="
-                    kubectl get secret db-credentials \
-                        -n "$NAMESPACE"
+                aws eks update-kubeconfig \
+                    --region "$AWS_REGION" \
+                    --name "$CLUSTER_NAME"
 
-                    kubectl get secret db-root-credentials \
-                        -n "$NAMESPACE"
+                echo "===== CHECK AWS IDENTITY ====="
+                aws sts get-caller-identity
 
-                    echo "===== DATABASE CONFIGURATION SUCCESS ====="
-                '''
-            }
+                echo "===== CHECK EKS ACCESS ====="
+                kubectl get nodes
+
+                echo "===== APPLY NAMESPACE ====="
+                kubectl apply -f "$BASE/00-namespace.yaml"
+
+                echo "===== APPLY DATABASE CONFIGMAP ====="
+                kubectl apply -f "$BASE/01-configmap.yaml"
+
+                echo "===== CHECK DATABASE SECRETS ====="
+                kubectl get secret db-credentials -n "$NAMESPACE"
+
+                kubectl get secret db-root-credentials -n "$NAMESPACE"
+
+                echo "===== DATABASE CONFIGURATION SUCCESS ====="
+            '''
         }
+    }
+}
 
         // 4. Deploy Storage and MariaDB Service
         stage('Deploy Database Infrastructure') {
