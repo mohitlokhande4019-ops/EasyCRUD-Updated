@@ -21,11 +21,9 @@ pipeline {
     // ================= ENVIRONMENT =================
 
     environment {
-    AWS_REGION = 'ap-south-1'
-    CLUSTER_NAME = 'cluster1'
-    NAMESPACE = 'student-app'
-    IMAGE_TAG = "${BUILD_NUMBER}"
-}
+        NAMESPACE = 'student-app'
+        IMAGE_TAG = "${BUILD_NUMBER}"
+    }
 
     // ================= STAGES =================
 
@@ -35,58 +33,58 @@ pipeline {
         stage('Git Checkout') {
             steps {
                 checkout scm
-
                 echo 'Git checkout successful'
             }
         }
 
         // 2. AWS Authentication
         stage('AWS Authentication') {
-    steps {
-        withCredentials([
-            [
-                $class: 'AmazonWebServicesCredentialsBinding',
-                credentialsId: 'aws-cred'
-            ]
-        ]) {
-            sh '''
-                set -e
+            steps {
+                withCredentials([
+                    [
+                        $class: 'AmazonWebServicesCredentialsBinding',
+                        credentialsId: 'aws-cred'
+                    ]
+                ]) {
+                    sh '''
+                        set -e
 
-                export AWS_DEFAULT_REGION="$AWS_REGION"
-                export AWS_PAGER=""
+                        export AWS_DEFAULT_REGION="$AWS_REGION"
+                        export AWS_PAGER=""
 
-                echo "===== CHECK AWS REGION ====="
-                echo "$AWS_DEFAULT_REGION"
+                        echo "===== AWS REGION ====="
+                        echo "$AWS_REGION"
 
-                echo "===== AWS IDENTITY ====="
-                aws sts get-caller-identity
+                        echo "===== AWS IDENTITY ====="
+                        aws sts get-caller-identity
 
-                echo "===== UPDATE KUBECONFIG ====="
-                aws eks update-kubeconfig \
-                    --name "$CLUSTER_NAME" \
-                    --region "$AWS_REGION"
+                        echo "===== UPDATE KUBECONFIG ====="
+                        aws eks update-kubeconfig \
+                            --name "$CLUSTER_NAME" \
+                            --region "$AWS_REGION"
 
-                echo "===== CHECK EKS NODES ====="
-                kubectl get nodes
-            '''
+                        echo "===== CHECK EKS NODES ====="
+                        kubectl get nodes
+                    '''
+                }
+            }
         }
-    }
-}
 
-        // 3. Get Backend URL
+        // 3. Configure Frontend Environment
         stage('Configure Frontend Environment') {
-    steps {
-        sh '''
-            set -e
+            steps {
+                sh '''
+                    set -e
 
-            echo "===== CONFIGURE FRONTEND API URL ====="
+                    echo "===== CONFIGURE FRONTEND API URL ====="
 
-            printf 'VITE_API_URL=/api\\n' > frontend/.env
+                    printf 'VITE_API_URL=/api\\n' > frontend/.env
 
-            cat frontend/.env
-        '''
-    }
-}
+                    echo "===== FRONTEND ENVIRONMENT ====="
+                    cat frontend/.env
+                '''
+            }
+        }
 
         // 4. Docker Build and Push
         stage('Docker Build and Push') {
@@ -114,15 +112,17 @@ pipeline {
                             -t "$DH_USER/frontend:latest" \
                             frontend
 
-                        echo "===== PUSH FRONTEND IMAGE ====="
+                        echo "===== PUSH VERSIONED IMAGE ====="
 
                         docker push "$DH_USER/frontend:$IMAGE_TAG"
 
+                        echo "===== PUSH LATEST IMAGE ====="
+
                         docker push "$DH_USER/frontend:latest"
 
-                        echo "===== DOCKER PUSH SUCCESS ====="
-
                         docker logout
+
+                        echo "===== DOCKER PUSH SUCCESS ====="
                     '''
                 }
             }
@@ -159,11 +159,6 @@ pipeline {
                         test -f kubernetes/base/09-frontend-deployment-template.yaml
                         test -f kubernetes/base/10-frontend-service.yaml
 
-                        echo "===== VALIDATE FRONTEND DEPLOYMENT ====="
-
-                        kubectl apply --dry-run=client \
-                            -f kubernetes/base/09-frontend-deployment-template.yaml
-
                         echo "===== APPLY FRONTEND SERVICE ====="
 
                         kubectl apply \
@@ -180,7 +175,7 @@ pipeline {
                             frontend="$DH_USER/frontend:$IMAGE_TAG" \
                             -n "$NAMESPACE"
 
-                        echo "===== WAIT FOR ROLLOUT ====="
+                        echo "===== WAIT FOR FRONTEND ROLLOUT ====="
 
                         kubectl rollout status deployment/frontend \
                             -n "$NAMESPACE" \
@@ -211,17 +206,27 @@ pipeline {
 
                         kubectl get pods \
                             -n "$NAMESPACE" \
-                            -l app=frontend
+                            -l app=frontend \
+                            -o wide
 
                         echo "===== FRONTEND DEPLOYMENT ====="
 
                         kubectl get deployment frontend \
                             -n "$NAMESPACE"
 
-                        
-                        echo "===== FRONTEND LOAD BALANCER URL ====="
+                        echo "===== FRONTEND SERVICE ====="
 
                         kubectl get svc frontend-service \
+                            -n "$NAMESPACE"
+
+                        echo "===== FRONTEND ENDPOINTS ====="
+
+                        kubectl get endpoints frontend-service \
+                            -n "$NAMESPACE"
+
+                        echo "===== ALB INGRESS ADDRESS ====="
+
+                        kubectl get ingress student-app-ingress \
                             -n "$NAMESPACE" \
                             -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
 
@@ -240,7 +245,6 @@ pipeline {
 
         always {
             sh 'docker logout || true'
-
             echo 'Frontend pipeline execution completed.'
         }
 
@@ -249,7 +253,8 @@ pipeline {
         }
 
         failure {
-            echo 'Frontend deployment failed!'
+            echo 'Frontend deployment failed. Check the failed stage logs.'
         }
     }
 }
+
