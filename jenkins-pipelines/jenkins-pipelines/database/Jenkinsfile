@@ -5,16 +5,20 @@ pipeline {
         AWS_REGION = 'ap-south-1'
         CLUSTER_NAME = 'cluster1'
         NAMESPACE = 'student-app'
+        BASE = 'kubernetes/base'
     }
 
     stages {
 
+        // 1. Git Checkout
         stage('Checkout') {
             steps {
                 checkout scm
+                echo 'Git checkout successful'
             }
         }
 
+        // 2. Connect to EKS
         stage('Connect to EKS') {
             steps {
                 withCredentials([[
@@ -24,92 +28,138 @@ pipeline {
                     sh '''
                         set -e
 
+                        export AWS_DEFAULT_REGION="$AWS_REGION"
+                        export AWS_PAGER=""
+
+                        echo "===== AWS IDENTITY ====="
                         aws sts get-caller-identity
 
+                        echo "===== UPDATE KUBECONFIG ====="
                         aws eks update-kubeconfig \
-                          --region "$AWS_REGION" \
-                          --name "$CLUSTER_NAME"
+                            --region "$AWS_REGION" \
+                            --name "$CLUSTER_NAME"
 
+                        echo "===== CHECK EKS NODES ====="
                         kubectl get nodes
                     '''
                 }
             }
         }
 
-        stage('Verify Prerequisites') {
+        // 3. Apply Namespace and Database Configuration
+        stage('Apply Database Configuration') {
             steps {
-                withCredentials([[
-                    $class: 'AmazonWebServicesCredentialsBinding',
-                    credentialsId: 'aws-cred'
-                ]]) {
-                    sh '''
-                        set -e
+                sh '''
+                    set -e
 
-                        kubectl get namespace "$NAMESPACE"
-                        kubectl get configmap db-conf -n "$NAMESPACE"
-                        kubectl get secret db-credentials -n "$NAMESPACE"
-                        kubectl get secret db-root-credentials -n "$NAMESPACE"
-                    '''
-                }
+                    echo "===== APPLY NAMESPACE ====="
+                    kubectl apply -f "$BASE/00-namespace.yaml"
+
+                    echo "===== APPLY DATABASE CONFIGMAP ====="
+                    kubectl apply -f "$BASE/01-configmap.yaml"
+
+                    echo "===== CHECK DATABASE SECRETS ====="
+                    kubectl get secret db-credentials \
+                        -n "$NAMESPACE"
+
+                    kubectl get secret db-root-credentials \
+                        -n "$NAMESPACE"
+
+                    echo "===== DATABASE CONFIGURATION SUCCESS ====="
+                '''
             }
         }
 
-        stage('Deploy Database Resources') {
+        // 4. Deploy Storage and MariaDB Service
+        stage('Deploy Database Infrastructure') {
             steps {
-                withCredentials([[
-                    $class: 'AmazonWebServicesCredentialsBinding',
-                    credentialsId: 'aws-cred'
-                ]]) {
-                    sh '''
-                        set -e
+                sh '''
+                    set -e
 
-                        BASE="kubernetes/base"
+                    echo "===== APPLY STORAGE CLASS ====="
+                    kubectl apply -f "$BASE/03-storageclass.yaml"
 
-                        kubectl apply -f "$BASE/00-namespace.yaml"
-                        kubectl apply -f "$BASE/01-configmap.yaml"
-                        kubectl apply -f "$BASE/03-storageclass.yaml"
-                        kubectl apply -f "$BASE/04-mariadb-service.yaml"
-                        kubectl apply -f "$BASE/05-mariadb-statefulset.yaml"
-                    '''
-                }
+                    echo "===== APPLY MARIADB SERVICE ====="
+                    kubectl apply -f "$BASE/04-mariadb-service.yaml"
+
+                    echo "===== DATABASE INFRASTRUCTURE SUCCESS ====="
+                '''
             }
         }
 
+        // 5. Deploy MariaDB StatefulSet
+        stage('Deploy MariaDB StatefulSet') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "===== APPLY MARIADB STATEFULSET ====="
+                    kubectl apply -f "$BASE/05-mariadb-statefulset.yaml"
+
+                    echo "===== STATEFULSET APPLIED ====="
+                '''
+            }
+        }
+
+        // 6. Wait for MariaDB
         stage('Wait for MariaDB') {
             steps {
-                withCredentials([[
-                    $class: 'AmazonWebServicesCredentialsBinding',
-                    credentialsId: 'aws-cred'
-                ]]) {
-                    sh '''
-                        set -e
+                sh '''
+                    set -e
 
-                        kubectl rollout status statefulset/mariadb \
-                          -n "$NAMESPACE" \
-                          --timeout=600s
-                    '''
-                }
+                    echo "===== WAIT FOR MARIADB ====="
+
+                    kubectl rollout status statefulset/mariadb \
+                        -n "$NAMESPACE" \
+                        --timeout=600s
+
+                    echo "===== MARIADB READY ====="
+                '''
             }
         }
 
+        // 7. Verify Database
         stage('Verify Database') {
             steps {
-                withCredentials([[
-                    $class: 'AmazonWebServicesCredentialsBinding',
-                    credentialsId: 'aws-cred'
-                ]]) {
-                    sh '''
-                        set -e
+                sh '''
+                    set -e
 
-                        kubectl get pods,svc,pvc -n "$NAMESPACE"
+                    echo "===== DATABASE PODS ====="
+                    kubectl get pods -n "$NAMESPACE"
 
-                        kubectl exec mariadb-0 \
-                          -n "$NAMESPACE" \
-                          -- sh -c \
-                          'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW DATABASES;"'
-                    '''
-                }
+                    echo "===== DATABASE SERVICE ====="
+                    kubectl get svc mariadb -n "$NAMESPACE"
+
+                    echo "===== DATABASE PVC ====="
+                    kubectl get pvc -n "$NAMESPACE"
+
+                    echo "===== DATABASE STATEFULSET ====="
+                    kubectl get statefulset mariadb -n "$NAMESPACE"
+
+                    echo "===== DATABASE CONNECTIVITY ====="
+
+                    kubectl exec mariadb-0 \
+                        -n "$NAMESPACE" \
+                        -- sh -c \
+                        'mariadb-admin ping -h 127.0.0.1 -uroot -p"$MARIADB_ROOT_PASSWORD" --silent'
+
+                    echo "===== DATABASE VERIFICATION SUCCESS ====="
+                '''
             }
+        }
+    }
+
+    post {
+        always {
+            echo 'Database pipeline execution completed.'
+        }
+
+        success {
+            echo 'MariaDB deployment and verification successful!'
+        }
+
+        failure {
+            echo 'Database pipeline failed. Check the failed stage logs.'
         }
     }
 }
